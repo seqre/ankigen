@@ -46,7 +46,7 @@ struct State {
 
 impl PreviewServer {
     /// Serve on `127.0.0.1:port` (0 picks a free port) from a background
-    /// thread, showing an empty page until the first [`publish`](Self::publish).
+    /// thread, showing an empty page until the next [`publish`](Self::publish).
     pub fn start(port: u16) -> Result<PreviewServer> {
         let server = Server::http(("127.0.0.1", port))
             .map_err(|e| AnkigenError::Io(format!("preview server on port {port}: {e}")))?;
@@ -64,7 +64,11 @@ impl PreviewServer {
                 thread::spawn(move || respond(request, &shared));
             }
         });
-        Ok(PreviewServer { shared, port })
+        let server = PreviewServer { shared, port };
+        // A live page from the start, so one opened before the first publish
+        // still reloads to it.
+        server.publish(&Preview::default());
+        Ok(server)
     }
 
     /// The page's address.

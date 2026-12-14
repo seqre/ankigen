@@ -119,7 +119,7 @@ fn server_serves_the_page_its_media_and_reloads() {
     let (status, page) = get(&url, "/");
     assert_eq!(status, 200);
     assert!(page.contains("first"));
-    assert!(page.contains("const generation = 1;"));
+    assert!(page.contains("const generation = 2;"));
     let media = page.split("src=\"/media/").nth(1).unwrap();
     let media = &media[..media.find('"').unwrap()];
     assert_eq!(
@@ -130,15 +130,15 @@ fn server_serves_the_page_its_media_and_reloads() {
     assert_eq!(get(&url, "/media/secret.txt").0, 404);
     assert_eq!(get(&url, "/media/..%2Fsecret.txt").0, 404);
 
-    // A page waiting on generation 1 hears about the next one.
+    // A page waiting on the current generation hears about the next one.
     let waiting = std::thread::spawn({
         let url = url.clone();
-        move || get(&url, "/_/wait?gen=1")
+        move || get(&url, "/_/wait?gen=2")
     });
     std::thread::sleep(std::time::Duration::from_millis(100));
     server.publish(&collect(&[source("q: second\na: B\n")], None));
-    assert_eq!(waiting.join().unwrap(), (200, "2".into()));
+    assert_eq!(waiting.join().unwrap(), (200, "3".into()));
     assert!(get(&url, "/").1.contains("second"));
     // One that is behind is told at once.
-    assert_eq!(get(&url, "/_/wait?gen=1"), (200, "2".into()));
+    assert_eq!(get(&url, "/_/wait?gen=2"), (200, "3".into()));
 }

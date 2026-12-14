@@ -9,18 +9,22 @@
 //! module is the protocol loop plus the cross-file part (duplicate `@id`s).
 
 pub mod analysis;
+pub mod preview;
 pub mod text;
 pub mod tokens;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use lsp_server::{Connection, Message, Notification, Request, Response};
+use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument,
     Notification as _, PublishDiagnostics,
 };
-use lsp_types::request::{Completion, HoverRequest, Request as _, SemanticTokensFullRequest};
+use lsp_types::request::{
+    CodeActionRequest, Completion, ExecuteCommand, HoverRequest, Request as _,
+    SemanticTokensFullRequest, ShowDocument,
+};
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, InitializeParams, InitializeResult, PositionEncodingKind,
     PublishDiagnosticsParams, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
@@ -66,11 +70,23 @@ pub fn serve(connection: &Connection) -> ServerResult<()> {
     } else {
         (Encoding::Utf16, PositionEncodingKind::UTF16)
     };
+    // Without `window/showDocument`, the preview's address is shown as a
+    // message for the user to open.
+    let shows_documents = params
+        .capabilities
+        .window
+        .and_then(|w| w.show_document)
+        .is_some_and(|s| s.support);
 
     let result = InitializeResult {
         capabilities: ServerCapabilities {
             position_encoding: Some(encoding_kind),
             hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
+            code_action_provider: Some(lsp_types::CodeActionProviderCapability::Simple(true)),
+            execute_command_provider: Some(lsp_types::ExecuteCommandOptions {
+                commands: vec![PREVIEW_COMMAND.into()],
+                ..Default::default()
+            }),
             completion_provider: Some(lsp_types::CompletionOptions {
                 // `[image:`, `model=`, and each directory of a media path.
                 trigger_characters: Some(vec![":".into(), "=".into(), "/".into()]),
@@ -113,6 +129,9 @@ pub fn serve(connection: &Connection) -> ServerResult<()> {
         encoding,
         docs: HashMap::new(),
         disk_ids: HashMap::new(),
+        shows_documents,
+        preview: None,
+        requests_sent: 0,
     };
     for msg in &connection.receiver {
         match msg {
@@ -160,11 +179,41 @@ struct Server<'a> {
     /// The `@id`s of every card file on disk under an open document's scope.
     /// Refreshed on open/save/close; open documents override their entry.
     disk_ids: HashMap<PathBuf, Vec<String>>,
+    /// The client opens URLs for us (`window/showDocument`).
+    shows_documents: bool,
+    /// The live preview, once `ankigen.preview` has run, and the deck tree it
+    /// shows.
+    preview: Option<(preview::LivePreview, PathBuf)>,
+    /// Requests we sent the client, for their ids.
+    requests_sent: u32,
 }
+
+/// The command that opens the live preview. Arguments: the document's URI,
+/// and optionally the page anchor of a card to show.
+const PREVIEW_COMMAND: &str = "ankigen.preview";
 
 impl Server<'_> {
     fn on_request(&mut self, req: Request) -> ServerResult<()> {
         let result = match req.method.as_str() {
+            CodeActionRequest::METHOD => {
+                let p: lsp_types::CodeActionParams = serde_json::from_value(req.params)?;
+                serde_json::to_value(self.code_actions(&p.text_document.uri, p.range.start))?
+            }
+            ExecuteCommand::METHOD => {
+                let p: lsp_types::ExecuteCommandParams = serde_json::from_value(req.params)?;
+                match self.execute(p) {
+                    Ok(()) => serde_json::Value::Null,
+                    Err(message) => {
+                        let resp = Response::new_err(
+                            req.id,
+                            lsp_server::ErrorCode::InvalidParams as i32,
+                            message,
+                        );
+                        self.connection.sender.send(Message::Response(resp))?;
+                        return Ok(());
+                    }
+                }
+            }
             SemanticTokensFullRequest::METHOD => {
                 let p: lsp_types::SemanticTokensParams = serde_json::from_value(req.params)?;
                 serde_json::to_value(self.semantic_tokens(&p.text_document.uri))?
@@ -237,6 +286,117 @@ impl Server<'_> {
         Some(items)
     }
 
+    /// "Preview card" on a card, "Preview cards" elsewhere in a card file.
+    fn code_actions(
+        &self,
+        uri: &Url,
+        at: lsp_types::Position,
+    ) -> Option<Vec<lsp_types::CodeActionOrCommand>> {
+        let doc = self.docs.get(uri)?;
+        let offset = doc.index.offset(&doc.text, at, self.encoding);
+        let cards = &doc.analysis.file.cards;
+        let card = cards.iter().enumerate().find(|(_, c)| {
+            let s = c.block_span;
+            (s.byte_start..=s.byte_start + s.byte_len).contains(&offset)
+        });
+        let mut arguments = vec![serde_json::to_value(uri).ok()?];
+        let title = match card {
+            Some((ordinal, card)) => {
+                arguments.push(crate::preview::anchor(&doc.path, ordinal, card).into());
+                "Preview card"
+            }
+            None => "Preview cards",
+        };
+        let command = lsp_types::Command {
+            title: title.into(),
+            command: PREVIEW_COMMAND.into(),
+            arguments: Some(arguments),
+        };
+        Some(vec![lsp_types::CodeActionOrCommand::CodeAction(
+            lsp_types::CodeAction {
+                title: title.into(),
+                command: Some(command),
+                ..Default::default()
+            },
+        )])
+    }
+
+    /// Run `ankigen.preview`: start the live preview if it isn't running,
+    /// point it at the document's deck tree, and open it at the card.
+    fn execute(&mut self, p: lsp_types::ExecuteCommandParams) -> std::result::Result<(), String> {
+        if p.command != PREVIEW_COMMAND {
+            return Err(format!("unknown command: {}", p.command));
+        }
+        let mut args = p.arguments.into_iter();
+        let uri: Url = args
+            .next()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .ok_or("expected the document's URI as the first argument")?;
+        let anchor = args.next().and_then(|v| v.as_str().map(str::to_string));
+
+        let scope = match self.docs.get(&uri) {
+            Some(doc) => doc.scope.clone(),
+            None => id_scope(&uri_path(&uri)),
+        };
+        let mut url = match &mut self.preview {
+            Some((live, shown)) => {
+                *shown = scope;
+                live.url().to_string()
+            }
+            None => {
+                let live = preview::LivePreview::start().map_err(|e| e.to_string())?;
+                let url = live.url().to_string();
+                self.preview = Some((live, scope));
+                url
+            }
+        };
+        self.refresh_preview();
+        if let Some(anchor) = anchor {
+            url.push('#');
+            url.push_str(&anchor);
+        }
+        self.show(&url).map_err(|e| e.to_string())
+    }
+
+    /// Re-render the live preview, if one is running, from the open buffers.
+    fn refresh_preview(&self) {
+        let Some((live, scope)) = &self.preview else {
+            return;
+        };
+        let open = (self.docs.values())
+            .filter(|d| d.path.starts_with(scope))
+            .map(|d| (d.path.clone(), d.text.clone()))
+            .collect();
+        live.update(preview::Snapshot {
+            scope: scope.clone(),
+            open,
+        });
+    }
+
+    /// Have the client open `url` in a browser, or tell the user where it is.
+    fn show(&mut self, url: &str) -> ServerResult<()> {
+        if !self.shows_documents {
+            let params = lsp_types::ShowMessageParams {
+                typ: lsp_types::MessageType::INFO,
+                message: format!("ankigen preview: {url}"),
+            };
+            let n = Notification::new(lsp_types::notification::ShowMessage::METHOD.into(), params);
+            self.connection.sender.send(Message::Notification(n))?;
+            return Ok(());
+        }
+        self.requests_sent += 1;
+        let params = lsp_types::ShowDocumentParams {
+            uri: Url::parse(url)?,
+            external: Some(true),
+            take_focus: Some(true),
+            selection: None,
+        };
+        let id = RequestId::from(format!("ankigen/{}", self.requests_sent));
+        let req = Request::new(id, ShowDocument::METHOD.into(), params);
+        self.connection.sender.send(Message::Request(req))?;
+        Ok(())
+    }
+
     /// Encode the document's tokens the LSP way: each as five integers,
     /// positioned relative to the one before.
     fn semantic_tokens(&self, uri: &Url) -> Option<lsp_types::SemanticTokens> {
@@ -297,8 +457,10 @@ impl Server<'_> {
                     self.publish_all()?;
                 }
             }
-            _ => {}
+            _ => return Ok(()),
         }
+        // A document changed: the live preview shows it, unsaved edits included.
+        self.refresh_preview();
         Ok(())
     }
 

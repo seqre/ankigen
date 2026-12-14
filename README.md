@@ -270,6 +270,11 @@ build would report, as you type:
   and id.
 - **Completion** — markers at the start of a line, `model=` values, and media
   paths inside `[image:` / `[sound:`.
+- **Preview** — the code action *Preview card* (on a card; *Preview cards*
+  elsewhere) opens the live preview described under *Preview* in your browser,
+  scrolled to that card. It shows the card's deck tree with your open buffers
+  in place of their files, so it updates as you type, before you save. Editors
+  that can't open a browser for the server show the address instead.
 
 The server never edits your files: ids are still minted by `ankigen build`.
 
@@ -296,6 +301,14 @@ vim.api.nvim_create_autocmd('FileType', {
 vim.api.nvim_set_hl(0, '@lsp.type.strong.ankigen', { bold = true })
 vim.api.nvim_set_hl(0, '@lsp.type.emphasis.ankigen', { italic = true })
 vim.api.nvim_set_hl(0, '@lsp.type.cloze.ankigen', { link = 'Special' })
+
+-- Open the live preview at the card under the cursor.
+vim.keymap.set('n', '<leader>ap', function()
+  vim.lsp.buf.code_action({
+    filter = function(action) return action.title:match('^Preview') ~= nil end,
+    apply = true,
+  })
+end, { desc = 'ankigen: preview card' })
 ```
 
 The server attaches to every `.cards` file, anywhere — including a new deck

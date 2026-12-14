@@ -22,6 +22,7 @@ use crate::util::atomic_write;
 pub use collect::{Source, anchor, collect};
 
 /// Everything a preview shows.
+#[derive(Default)]
 pub struct Preview {
     /// Decks in name order, each with its notes in source order.
     pub decks: Vec<DeckGroup>,

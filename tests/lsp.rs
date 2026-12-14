@@ -26,7 +26,10 @@ impl Client {
         };
         let init = client.request(
             "initialize",
-            json!({ "capabilities": { "general": { "positionEncodings": ["utf-8", "utf-16"] } } }),
+            json!({ "capabilities": {
+                "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                "window": { "showDocument": { "support": true } },
+            } }),
         );
         assert_eq!(init["capabilities"]["positionEncoding"], "utf-8");
         client.notify("initialized", json!({}));
@@ -259,4 +262,101 @@ fn missing_media_is_a_warning() {
     };
     // LSP severities: 1 = error, 2 = warning.
     assert_eq!(severities, [1, 2]);
+}
+
+/// The body of a page from the preview server (a bare HTTP/1.0 GET).
+fn fetch(url: &str) -> String {
+    use std::io::{Read, Write};
+    let rest = url.trim_start_matches("http://");
+    let (addr, path) = rest.split_at(rest.find('/').unwrap());
+    let path = path.split('#').next().unwrap();
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    write!(stream, "GET {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response.split_once("\r\n\r\n").unwrap().1.to_string()
+}
+
+/// Fetch `url` until the page contains `text` (it renders in the background).
+fn wait_for_page(url: &str, text: &str) -> String {
+    for _ in 0..100 {
+        let page = fetch(url);
+        if page.contains(text) {
+            return page;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the preview never showed {text:?}");
+}
+
+#[test]
+fn preview_action_opens_a_live_page_of_the_buffers() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("other.md"), "q: from disk\na: D\n").unwrap();
+    let mut client = Client::start();
+    let path = tmp.path().join("a.md");
+    let text = "tags: t\n\nq: first\na: A\n\nq: second $x^2$\na: B\n";
+    let uri = client.open(&path, text);
+    client.diagnostics(&uri);
+
+    let at = |line: u32| {
+        json!({
+            "textDocument": { "uri": uri },
+            "range": { "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 0 } },
+            "context": { "diagnostics": [] },
+        })
+    };
+    let actions = client.request("textDocument/codeAction", at(5));
+    assert_eq!(actions[0]["title"], "Preview card");
+    let command = &actions[0]["command"];
+    assert_eq!(command["command"], "ankigen.preview");
+    let anchor = command["arguments"][1].as_str().unwrap().to_string();
+    assert!(anchor.starts_with("card-new-") && anchor.ends_with("-1"));
+    let elsewhere = client.request("textDocument/codeAction", at(0));
+    assert_eq!(elsewhere[0]["title"], "Preview cards");
+    assert_eq!(
+        elsewhere[0]["command"]["arguments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Running it asks the client to open the page at the card.
+    let id = RequestId::from(99);
+    let run = Request::new(
+        id.clone(),
+        "workspace/executeCommand".into(),
+        json!({ "command": "ankigen.preview", "arguments": command["arguments"] }),
+    );
+    client.conn.sender.send(Message::Request(run)).unwrap();
+    let (mut shown, mut done) = (None, false);
+    while shown.is_none() || !done {
+        match client.recv() {
+            Message::Request(r) if r.method == "window/showDocument" => {
+                assert_eq!(r.params["external"], true);
+                shown = Some(r.params["uri"].as_str().unwrap().to_string());
+                let ok = Response::new_ok(r.id, json!({ "success": true }));
+                client.conn.sender.send(Message::Response(ok)).unwrap();
+            }
+            Message::Response(r) if r.id == id => {
+                assert_eq!(r.response_result.unwrap(), Value::Null);
+                done = true;
+            }
+            _ => {}
+        }
+    }
+    let url = shown.unwrap();
+    assert!(url.starts_with("http://127.0.0.1:"));
+    assert!(url.ends_with(&format!("#{anchor}")));
+
+    // The page shows the deck tree: this buffer and the file beside it.
+    let page = wait_for_page(&url, "second \\(x^2\\)");
+    assert!(page.contains(&format!("id=\"{anchor}\"")));
+    assert!(page.contains("from disk"));
+
+    // An unsaved edit shows up without a save, and nothing was written.
+    client.change(&uri, 2, "q: edited\na: A\n");
+    wait_for_page(&url, "edited");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
 }
