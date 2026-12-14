@@ -19,8 +19,26 @@ pub struct Cli {
 pub enum Command {
     /// Parse sources, assign ids, write them back, and emit a .apkg.
     Build(BuildArgs),
+    /// Render cards to an HTML page, to see them without importing into Anki.
+    /// Read-only: writes no `@id`, no `deck-id.txt`.
+    Preview(PreviewArgs),
     /// Run the language server (LSP over stdio) for editors.
     Lsp,
+}
+
+#[derive(Args)]
+pub struct PreviewArgs {
+    /// Card files and/or directories (directories are recursed for .md/.cards).
+    #[arg(required = true)]
+    pub paths: Vec<PathBuf>,
+
+    /// Output .html path.
+    #[arg(short, long, default_value = "preview.html")]
+    pub output: PathBuf,
+
+    /// Name of the top deck, in place of the previewed directory's own name.
+    #[arg(long, value_name = "NAME")]
+    pub deck: Option<String>,
 }
 
 #[derive(Args)]

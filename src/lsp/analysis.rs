@@ -148,7 +148,7 @@ pub fn hover(analysis: &Analysis, offset: usize) -> Option<(String, SourceSpan)>
                 ModelKey::TypeIn => ("Type-in", "1 card: type the answer to `q`".to_string()),
                 ModelKey::Cloze => {
                     let n = match &card.spec.kind {
-                        CardKindSpec::Cloze { text, .. } => cloze_card_count(text),
+                        CardKindSpec::Cloze { text, .. } => cloze::card_count(text),
                         _ => 0,
                     };
                     let cards = if n == 1 {
@@ -178,25 +178,6 @@ pub fn hover(analysis: &Analysis, offset: usize) -> Option<(String, SourceSpan)>
         None => out.push_str("\n\nNew card: its `@id` is minted by the next `ankigen build`."),
     }
     Some((out, card.block_span))
-}
-
-/// How many Anki cards a cloze text yields: one per `==…==` (each gets its
-/// own number), or one per distinct `N` among native `{{cN::…}}` deletions.
-fn cloze_card_count(text: &str) -> usize {
-    let shorthand = cloze::shorthand_spans(text).len();
-    if shorthand > 0 {
-        return shorthand;
-    }
-    let mut numbers: Vec<&str> = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("{{c") {
-        rest = &rest[at + 3..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 && rest[digits..].starts_with("::") && !numbers.contains(&&rest[..digits]) {
-            numbers.push(&rest[..digits]);
-        }
-    }
-    numbers.len()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,7 +420,7 @@ mod tests {
         );
         // The directive block is not a card.
         assert!(hover(&a, 0).is_none());
-        assert_eq!(cloze_card_count("{{c1::a}} {{c2::b}} {{c1::c}}"), 2);
+        assert_eq!(cloze::card_count("{{c1::a}} {{c2::b}} {{c1::c}}"), 2);
     }
 
     #[test]

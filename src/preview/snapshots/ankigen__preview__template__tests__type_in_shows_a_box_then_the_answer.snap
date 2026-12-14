@@ -1,0 +1,11 @@
+---
+source: src/preview/template.rs
+expression: "sides(ModelKey::TypeIn, &[(\"Front\", \"Q\"), (\"Answer\", \"gracias\")],)"
+---
+[
+    (
+        "Card 1",
+        "Q<br><input class=\"typeans\" type=\"text\" placeholder=\"type the answer\" disabled>",
+        "Q<br><hr id=\"answer\">gracias<br><code id=\"typeans\">gracias</code>",
+    ),
+]

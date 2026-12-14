@@ -1,0 +1,16 @@
+---
+source: src/preview/template.rs
+expression: "sides(ModelKey::Cloze,\n&[(\"Text\", \"{{c1::Paris::city}} is in {{c2::\\\\(x^2\\\\)}}\"),\n(\"Back Extra\", \"more\"),],)"
+---
+[
+    (
+        "Cloze 1",
+        "<span class=\"cloze\">[city]</span> is in \\(x^2\\)",
+        "<span class=\"cloze\">Paris</span> is in \\(x^2\\)<div class=\"extra\">more</div>",
+    ),
+    (
+        "Cloze 2",
+        "Paris is in <span class=\"cloze\">[...]</span>",
+        "Paris is in <span class=\"cloze\">\\(x^2\\)</span><div class=\"extra\">more</div>",
+    ),
+]

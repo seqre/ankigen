@@ -209,7 +209,43 @@ run, each at the line it concerns.
 ankigen lsp
 ```
 
-runs the language server described next.
+runs the language server described under *Editor support*.
+
+## Preview
+
+See your cards as Anki will show them, without importing anything:
+
+```
+ankigen preview <paths...> [options]
+
+  -o, --output <FILE>   output page (default: preview.html)
+      --deck <NAME>     top deck name, as for build
+```
+
+The page shows every card the notes produce, front and back side by side and
+grouped by deck: both directions of a `r:` card, one card per cloze deletion,
+the type-in box. It uses the note types' own templates and CSS, so it renders
+what Anki renders. Toggles switch to night mode or hide the answers (click a
+card to reveal it). Cards that would fail to build are listed at the top, and
+the rest still show.
+
+Math is typeset with MathJax 3 configured as Anki configures it, so a formula
+that renders in the preview renders in Anki. By default the page loads MathJax
+from a CDN (pinned, with an integrity hash). To work offline, build with the
+`embed-mathjax` feature, which compiles MathJax into the binary:
+
+```sh
+cargo install --path . --features embed-mathjax
+```
+
+The build downloads the pinned MathJax file once and checks its hash. Where the
+build has no network access (e.g. a Nix sandbox), download
+[`tex-svg-full.js`](https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg-full.js)
+yourself and set `ANKIGEN_MATHJAX_JS=/path/to/tex-svg-full.js`.
+[MathJax](https://www.mathjax.org/) is licensed under Apache-2.0.
+
+Previewing is read-only: it writes no `@id` lines and no `deck-id.txt`, only
+the page.
 
 ## Editor support
 

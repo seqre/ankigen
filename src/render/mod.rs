@@ -310,13 +310,13 @@ fn resolve_src(ctx: &mut RenderCtx, path: &str) -> Result<Option<String>> {
     }
 }
 
-fn escape_html(s: &str) -> String {
+pub(crate) fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-fn escape_attr(s: &str) -> String {
+pub(crate) fn escape_attr(s: &str) -> String {
     escape_html(s).replace('"', "&quot;")
 }
 

@@ -19,6 +19,7 @@ cargo test
 cargo clippy --all-targets
 cargo fmt
 cargo run -- build examples/cards -o /tmp/deck.apkg
+cargo run -- preview examples/cards -o /tmp/preview.html
 ```
 
 - If `cargo` isn't on PATH (NixOS), prefix with the repo flake's dev shell:
@@ -43,11 +44,17 @@ Where the non-obvious things live (the rest is findable from `src/lib.rs`):
   (`writeback.rs`).
 - `src/render/` — inline grammar, cloze expansion, block grouping + HTML.
 - `src/id/` — ULID card ids, the note GUID, deck-id minting.
-- `src/anki/models.rs` — the 5 frozen note models.
+- `src/anki/models.rs` — the 5 frozen note models, plus their card templates
+  and CSS (shared with the preview).
 - `src/deck.rs` — directory-derived deck paths and `deck-id.txt`.
 - `src/lsp/` — `ankigen lsp`.
+- `src/preview/` — `ankigen preview`: a read-only render pass (`collect.rs`),
+  Anki-style template filling (`template.rs`), the page (`html.rs`) and
+  MathJax (`mathjax.rs`; `build.rs` fetches it for the `embed-mathjax`
+  feature).
 - `tests/integration_build.rs` builds an apkg and asserts on its sqlite;
-  `tests/lsp.rs` drives the server over an in-memory connection.
+  `tests/lsp.rs` drives the server over an in-memory connection;
+  `tests/preview.rs` checks the page and that previewing writes nothing.
 
 Parser and language-server details load from `.claude/rules/` when you work in
 those directories.
@@ -102,6 +109,16 @@ those directories.
   directory name is the top deck segment unless `--deck` renames it.
 - Legacy name-keyed lines are adopted on first use.
 - Conflicting ids for one deck are an error, not a guess.
+
+### Preview
+
+- Previewing is read-only, like the language server: no id minting, no
+  write-back, no `DeckRegistry` (it can write `deck-id.txt`). It parses with
+  `parse_lenient` so one bad block doesn't hide the rest.
+- It fills the templates from `anki::models::templates`; never copy a
+  template string, or the preview drifts from what Anki shows.
+- `CDN_URL` in `preview/mathjax.rs` and `URL`/`BLAKE3` in `build.rs` pin the
+  same MathJax file. Change them together, along with `CDN_INTEGRITY`.
 
 ## Dependencies
 

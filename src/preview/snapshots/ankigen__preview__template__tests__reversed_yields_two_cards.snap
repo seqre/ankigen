@@ -1,0 +1,16 @@
+---
+source: src/preview/template.rs
+expression: "sides(ModelKey::Reversed,\n&[(\"Front\", \"thank you\"), (\"Back\", \"gracias\"), (\"Example\", \"\")],)"
+---
+[
+    (
+        "Forward",
+        "thank you",
+        "thank you<hr id=\"answer\">gracias",
+    ),
+    (
+        "Reverse",
+        "gracias",
+        "gracias<hr id=\"answer\">thank you",
+    ),
+]

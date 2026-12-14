@@ -34,3 +34,13 @@ zip = "7.4"
 # flag) so the graph resolves. Remove once a non-yanked 7.4.x is published.
 [patch.crates-io]
 zip = { git = "https://github.com/zip-rs/zip2", tag = "v7.4.0" }
+
+[build-dependencies]
+blake3 = { version = "1.8.5", optional = true }
+ureq = { version = "3.6.0", optional = true }
+
+[features]
+# Compile MathJax into the binary so `ankigen preview` pages work offline.
+# `build.rs` downloads the pinned file (or copies $ANKIGEN_MATHJAX_JS) and
+# checks its hash. Without the feature, preview pages load it from a CDN.
+embed-mathjax = ["dep:ureq", "dep:blake3"]

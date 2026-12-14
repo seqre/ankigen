@@ -95,6 +95,109 @@ pub fn has_native_cloze(s: &str) -> bool {
     false
 }
 
+/// The distinct `N`s of the native `{{cN::…}}` deletions in `s`, ascending.
+pub fn native_numbers(s: &str) -> Vec<u32> {
+    let mut numbers = Vec::new();
+    let mut rest = s;
+    while let Some(at) = rest.find("{{c") {
+        rest = &rest[at + 3..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0
+            && rest[digits..].starts_with("::")
+            && let Ok(n) = rest[..digits].parse::<u32>()
+        {
+            numbers.push(n);
+        }
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers
+}
+
+/// How many Anki cards a cloze source text yields: one per `==…==` (each gets
+/// its own number), or one per distinct `N` among native `{{cN::…}}`.
+pub fn card_count(text: &str) -> usize {
+    match shorthand_spans(text).len() {
+        0 => native_numbers(text).len(),
+        n => n,
+    }
+}
+
+/// Which side of a card a cloze text is shown on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Question,
+    Answer,
+}
+
+/// Show a rendered cloze field as Anki does for card `ord`: on the question
+/// side its deletions become `[...]` (or `[hint]`), on the answer side they are
+/// revealed; every other deletion just shows its text. Deletions may nest.
+pub fn show(html: &str, ord: u32, side: Side) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    show_into(&mut rest, ord, side, &mut out, false);
+    out
+}
+
+/// Copy `rest` into `out`, consuming it, until the `}}` that closes the
+/// enclosing deletion (when `nested`) or the end of the text.
+fn show_into(rest: &mut &str, ord: u32, side: Side, out: &mut String, nested: bool) {
+    loop {
+        let open = rest
+            .find("{{c")
+            .filter(|&at| open_len(&rest[at..]).is_some());
+        let close = if nested { rest.find("}}") } else { None };
+        match (open, close) {
+            (Some(o), c) if c.is_none_or(|c| o < c) => {
+                out.push_str(&rest[..o]);
+                let (len, n) = open_len(&rest[o..]).expect("checked above");
+                *rest = &rest[o + len..];
+                let mut inner = String::new();
+                show_into(rest, ord, side, &mut inner, true);
+                // Like Anki, the hint follows the first `::` of the text.
+                let (text, hint) = match inner.find("::") {
+                    Some(at) => (&inner[..at], Some(&inner[at + 2..])),
+                    None => (inner.as_str(), None),
+                };
+                if n != ord {
+                    out.push_str(text);
+                } else if side == Side::Question {
+                    out.push_str("<span class=\"cloze\">[");
+                    out.push_str(hint.unwrap_or("..."));
+                    out.push_str("]</span>");
+                } else {
+                    out.push_str("<span class=\"cloze\">");
+                    out.push_str(text);
+                    out.push_str("</span>");
+                }
+            }
+            (_, Some(c)) => {
+                out.push_str(&rest[..c]);
+                *rest = &rest[c + 2..];
+                return;
+            }
+            (None, None) => {
+                out.push_str(rest);
+                *rest = "";
+                return;
+            }
+            // Unreachable: an `open` after `close` takes the arm above.
+            (Some(_), None) => unreachable!(),
+        }
+    }
+}
+
+/// If `s` starts with `{{cN::`, its length and `N`.
+fn open_len(s: &str) -> Option<(usize, u32)> {
+    let tail = s.strip_prefix("{{c")?;
+    let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+    let n = tail[..digits].parse().ok()?;
+    tail[digits..]
+        .starts_with("::")
+        .then_some((3 + digits + 2, n))
+}
+
 /// Does the text contain the `==…==` shorthand (outside inline code)?
 pub fn has_shorthand_cloze(s: &str) -> bool {
     let mut rest = s;
@@ -164,6 +267,55 @@ mod tests {
     fn cloze_around_math() {
         // A deletion wrapping math keeps the math for the inline stage.
         assert_eq!(expand("==$x^2$==").unwrap(), "{{c1::$x^2$}}");
+    }
+
+    #[test]
+    fn lists_distinct_native_numbers() {
+        assert_eq!(
+            native_numbers("{{c2::a}} {{c1::b}} {{c2::c}} {{cx::d}}"),
+            [1, 2]
+        );
+        assert_eq!(card_count("==a== ==b=="), 2);
+        assert_eq!(card_count("{{c1::a}} {{c1::b}}"), 1);
+    }
+
+    #[test]
+    fn shows_the_active_deletion() {
+        let s = "{{c1::Paris}} is in {{c2::France::country}}";
+        assert_eq!(
+            show(s, 1, Side::Question),
+            "<span class=\"cloze\">[...]</span> is in France"
+        );
+        assert_eq!(
+            show(s, 2, Side::Question),
+            "Paris is in <span class=\"cloze\">[country]</span>"
+        );
+        assert_eq!(
+            show(s, 2, Side::Answer),
+            "Paris is in <span class=\"cloze\">France</span>"
+        );
+    }
+
+    #[test]
+    fn shows_nested_and_math_deletions() {
+        let s = "{{c1::a {{c2::b}} c}} \\(x\\)";
+        assert_eq!(
+            show(s, 2, Side::Question),
+            "a <span class=\"cloze\">[...]</span> c \\(x\\)"
+        );
+        assert_eq!(
+            show(s, 1, Side::Answer),
+            "<span class=\"cloze\">a b c</span> \\(x\\)"
+        );
+        assert_eq!(
+            show("{{c1::\\(x^2\\)}}", 1, Side::Answer),
+            "<span class=\"cloze\">\\(x^2\\)</span>"
+        );
+    }
+
+    #[test]
+    fn leaves_stray_braces_alone() {
+        assert_eq!(show("a }} b {{c", 1, Side::Question), "a }} b {{c");
     }
 
     #[test]

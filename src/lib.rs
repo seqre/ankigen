@@ -19,6 +19,7 @@ pub mod lsp;
 pub mod media;
 pub mod model;
 pub mod pipeline;
+pub mod preview;
 pub mod render;
 pub mod report;
 pub mod source;
@@ -42,6 +43,13 @@ pub fn run(cli: cli::Cli) -> Result<()> {
                 verbose: args.verbose,
             };
             pipeline::build(&args.paths, &opts)
+        }
+        cli::Command::Preview(args) => {
+            let opts = preview::PreviewOptions {
+                output: args.output,
+                deck_root: args.deck,
+            };
+            preview::run(&args.paths, &opts)
         }
         cli::Command::Lsp => lsp::run(),
     }

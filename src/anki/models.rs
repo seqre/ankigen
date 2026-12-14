@@ -41,7 +41,8 @@ fn fields(key: ModelKey) -> Vec<Field> {
         .collect()
 }
 
-const CSS: &str = r#".card {
+/// The stylesheet shared by every model, and by `ankigen preview`.
+pub const CSS: &str = r#".card {
   font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 20px;
   text-align: center;
@@ -63,77 +64,70 @@ a { color: #1565c0; }
 hr#answer { border: none; border-top: 1px solid #ccc; margin: 1em 0; }
 "#;
 
+// Card templates, shared with `ankigen preview` so it renders exactly what
+// Anki will. Unlike model ids and field lists they are not frozen: Anki
+// applies a changed template to existing notes.
+
+pub const QFMT_FRONT: &str = "{{Front}}";
+pub const AFMT_BASIC: &str = r#"{{FrontSide}}<hr id="answer">{{Back}}"#;
+pub const AFMT_BASIC_EXAMPLE: &str = r#"{{FrontSide}}<hr id="answer">{{Back}}{{#Example}}<div class="extra">{{Example}}</div>{{/Example}}"#;
+pub const QFMT_TYPEIN: &str = r#"{{Front}}<br>{{type:Answer}}"#;
+pub const AFMT_TYPEIN: &str = r#"{{FrontSide}}<hr id="answer">{{Answer}}<br>{{type:Answer}}"#;
+pub const QFMT_REVERSE: &str = "{{Back}}";
+pub const AFMT_REVERSE: &str = r#"{{FrontSide}}<hr id="answer">{{Front}}{{#Example}}<div class="extra">{{Example}}</div>{{/Example}}"#;
+pub const QFMT_CLOZE: &str = "{{cloze:Text}}";
+pub const AFMT_CLOZE: &str =
+    r#"{{cloze:Text}}{{#Back Extra}}<div class="extra">{{Back Extra}}</div>{{/Back Extra}}"#;
+
+/// A card template: its name, question format and answer format.
+pub struct CardTemplate {
+    pub name: &'static str,
+    pub qfmt: &'static str,
+    pub afmt: &'static str,
+}
+
+const fn tmpl(name: &'static str, qfmt: &'static str, afmt: &'static str) -> CardTemplate {
+    CardTemplate { name, qfmt, afmt }
+}
+
+/// A model's templates, in template-ordinal order.
+pub fn templates(key: ModelKey) -> &'static [CardTemplate] {
+    const BASIC: &[CardTemplate] = &[tmpl("Card 1", QFMT_FRONT, AFMT_BASIC)];
+    const BASIC_EXAMPLE: &[CardTemplate] = &[tmpl("Card 1", QFMT_FRONT, AFMT_BASIC_EXAMPLE)];
+    const TYPEIN: &[CardTemplate] = &[tmpl("Card 1", QFMT_TYPEIN, AFMT_TYPEIN)];
+    const REVERSED: &[CardTemplate] = &[
+        tmpl("Forward", QFMT_FRONT, AFMT_BASIC_EXAMPLE),
+        tmpl("Reverse", QFMT_REVERSE, AFMT_REVERSE),
+    ];
+    const CLOZE: &[CardTemplate] = &[tmpl("Cloze", QFMT_CLOZE, AFMT_CLOZE)];
+    match key {
+        ModelKey::Basic => BASIC,
+        ModelKey::BasicExample => BASIC_EXAMPLE,
+        ModelKey::TypeIn => TYPEIN,
+        ModelKey::Reversed => REVERSED,
+        ModelKey::Cloze => CLOZE,
+    }
+}
+
 /// Build the genanki [`Model`] for a card type. Cheap; called per note.
 pub fn build(key: ModelKey) -> Model {
+    let (id, name, sort_field) = match key {
+        ModelKey::Basic => (MODEL_BASIC, "ankigen Basic", 2),
+        ModelKey::BasicExample => (MODEL_BASIC_EXAMPLE, "ankigen Basic+Example", 3),
+        ModelKey::TypeIn => (MODEL_TYPEIN, "ankigen Type-in", 2),
+        ModelKey::Reversed => (MODEL_REVERSED, "ankigen Basic+Reversed", 3),
+        ModelKey::Cloze => (MODEL_CLOZE, "ankigen Cloze", 2),
+    };
+    let templates = templates(key)
+        .iter()
+        .map(|t| Template::new(t.name).qfmt(t.qfmt).afmt(t.afmt))
+        .collect();
+    let model = Model::new(id, name, fields(key), templates)
+        .css(CSS)
+        .sort_field_index(sort_field);
     match key {
-        ModelKey::Basic => Model::new(
-            MODEL_BASIC,
-            "ankigen Basic",
-            fields(key),
-            vec![
-                Template::new("Card 1")
-                    .qfmt("{{Front}}")
-                    .afmt(r#"{{FrontSide}}<hr id="answer">{{Back}}"#),
-            ],
-        )
-        .css(CSS)
-        .sort_field_index(2),
-
-        ModelKey::BasicExample => Model::new(
-            MODEL_BASIC_EXAMPLE,
-            "ankigen Basic+Example",
-            fields(key),
-            vec![
-                Template::new("Card 1").qfmt("{{Front}}").afmt(
-                    r#"{{FrontSide}}<hr id="answer">{{Back}}{{#Example}}<div class="extra">{{Example}}</div>{{/Example}}"#,
-                ),
-            ],
-        )
-        .css(CSS)
-        .sort_field_index(3),
-
-        ModelKey::TypeIn => Model::new(
-            MODEL_TYPEIN,
-            "ankigen Type-in",
-            fields(key),
-            vec![
-                Template::new("Card 1")
-                    .qfmt(r#"{{Front}}<br>{{type:Answer}}"#)
-                    .afmt(r#"{{FrontSide}}<hr id="answer">{{Answer}}<br>{{type:Answer}}"#),
-            ],
-        )
-        .css(CSS)
-        .sort_field_index(2),
-
-        ModelKey::Reversed => Model::new(
-            MODEL_REVERSED,
-            "ankigen Basic+Reversed",
-            fields(key),
-            vec![
-                Template::new("Forward").qfmt("{{Front}}").afmt(
-                    r#"{{FrontSide}}<hr id="answer">{{Back}}{{#Example}}<div class="extra">{{Example}}</div>{{/Example}}"#,
-                ),
-                Template::new("Reverse").qfmt("{{Back}}").afmt(
-                    r#"{{FrontSide}}<hr id="answer">{{Front}}{{#Example}}<div class="extra">{{Example}}</div>{{/Example}}"#,
-                ),
-            ],
-        )
-        .css(CSS)
-        .sort_field_index(3),
-
-        ModelKey::Cloze => Model::new(
-            MODEL_CLOZE,
-            "ankigen Cloze",
-            fields(key),
-            vec![
-                Template::new("Cloze").qfmt("{{cloze:Text}}").afmt(
-                    r#"{{cloze:Text}}{{#Back Extra}}<div class="extra">{{Back Extra}}</div>{{/Back Extra}}"#,
-                ),
-            ],
-        )
-        .css(CSS)
-        .model_type(ModelType::Cloze)
-        .sort_field_index(2),
+        ModelKey::Cloze => model.model_type(ModelType::Cloze),
+        _ => model,
     }
 }
 

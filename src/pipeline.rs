@@ -253,7 +253,7 @@ fn emit_package(
     Ok(())
 }
 
-fn render_card(
+pub(crate) fn render_card(
     card: &ParsedCard,
     file: &Path,
     text: &str,
@@ -321,7 +321,7 @@ fn render_card(
 
 /// Expand the CLI paths into `(file, root)` pairs. A directory is its files'
 /// root; a file passed directly uses its own parent as root.
-fn discover(paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>> {
+pub(crate) fn discover(paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {

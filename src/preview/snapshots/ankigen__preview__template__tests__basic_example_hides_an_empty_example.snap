@@ -1,0 +1,11 @@
+---
+source: src/preview/template.rs
+expression: with
+---
+[
+    (
+        "Card 1",
+        "Q",
+        "Q<hr id=\"answer\">A<div class=\"extra\">E</div>",
+    ),
+]

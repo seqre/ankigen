@@ -1,0 +1,11 @@
+---
+source: src/preview/template.rs
+expression: "sides(ModelKey::Basic, &[(\"Front\", \"Q\"), (\"Back\", \"A\")])"
+---
+[
+    (
+        "Card 1",
+        "Q",
+        "Q<hr id=\"answer\">A",
+    ),
+]
