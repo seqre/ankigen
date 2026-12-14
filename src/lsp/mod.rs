@@ -132,6 +132,7 @@ pub fn serve(connection: &Connection) -> ServerResult<()> {
         shows_documents,
         preview: None,
         requests_sent: 0,
+        showing: HashMap::new(),
     };
     for msg in &connection.receiver {
         match msg {
@@ -142,7 +143,7 @@ pub fn serve(connection: &Connection) -> ServerResult<()> {
                 server.on_request(req)?;
             }
             Message::Notification(n) => server.on_notification(n)?,
-            Message::Response(_) => {}
+            Message::Response(resp) => server.on_response(resp)?,
         }
     }
     Ok(())
@@ -186,6 +187,9 @@ struct Server<'a> {
     preview: Option<(preview::LivePreview, PathBuf)>,
     /// Requests we sent the client, for their ids.
     requests_sent: u32,
+    /// Our `window/showDocument` requests awaiting an answer, with the URL
+    /// each asked to open.
+    showing: HashMap<RequestId, String>,
 }
 
 /// The command that opens the live preview. Arguments: the document's URI,
@@ -376,13 +380,10 @@ impl Server<'_> {
     /// Have the client open `url` in a browser, or tell the user where it is.
     fn show(&mut self, url: &str) -> ServerResult<()> {
         if !self.shows_documents {
-            let params = lsp_types::ShowMessageParams {
-                typ: lsp_types::MessageType::INFO,
-                message: format!("ankigen preview: {url}"),
-            };
-            let n = Notification::new(lsp_types::notification::ShowMessage::METHOD.into(), params);
-            self.connection.sender.send(Message::Notification(n))?;
-            return Ok(());
+            return self.message(
+                lsp_types::MessageType::INFO,
+                format!("ankigen: the preview is at {url}"),
+            );
         }
         self.requests_sent += 1;
         let params = lsp_types::ShowDocumentParams {
@@ -392,8 +393,41 @@ impl Server<'_> {
             selection: None,
         };
         let id = RequestId::from(format!("ankigen/{}", self.requests_sent));
+        self.showing.insert(id.clone(), url.to_string());
         let req = Request::new(id, ShowDocument::METHOD.into(), params);
         self.connection.sender.send(Message::Request(req))?;
+        Ok(())
+    }
+
+    /// The client's answer to a request we sent: whether it opened a
+    /// preview. Either way the user hears where the preview is, since a
+    /// browser opening elsewhere is easy to miss.
+    fn on_response(&mut self, resp: Response) -> ServerResult<()> {
+        let Some(url) = self.showing.remove(&resp.id) else {
+            return Ok(());
+        };
+        let opened = resp
+            .response_result
+            .ok()
+            .and_then(|r| serde_json::from_value::<lsp_types::ShowDocumentResult>(r).ok())
+            .is_some_and(|r| r.success);
+        if opened {
+            self.message(
+                lsp_types::MessageType::INFO,
+                format!("ankigen: opened the preview in your browser: {url}"),
+            )
+        } else {
+            self.message(
+                lsp_types::MessageType::WARNING,
+                format!("ankigen: could not open a browser; the preview is at {url}"),
+            )
+        }
+    }
+
+    fn message(&self, typ: lsp_types::MessageType, message: String) -> ServerResult<()> {
+        let params = lsp_types::ShowMessageParams { typ, message };
+        let n = Notification::new(lsp_types::notification::ShowMessage::METHOD.into(), params);
+        self.connection.sender.send(Message::Notification(n))?;
         Ok(())
     }
 

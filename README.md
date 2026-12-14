@@ -273,8 +273,8 @@ build would report, as you type:
 - **Preview** — the code action *Preview card* (on a card; *Preview cards*
   elsewhere) opens the live preview described under *Preview* in your browser,
   scrolled to that card. It shows the card's deck tree with your open buffers
-  in place of their files, so it updates as you type, before you save. Editors
-  that can't open a browser for the server show the address instead.
+  in place of their files, so it updates as you type, before you save. A
+  message gives the page's address, also when no browser could be opened.
 
 The server never edits your files: ids are still minted by `ankigen build`.
 

@@ -277,6 +277,20 @@ fn fetch(url: &str) -> String {
     response.split_once("\r\n\r\n").unwrap().1.to_string()
 }
 
+/// The next `window/showMessage`: its type and text.
+fn shown_message(client: &Client) -> (u64, String) {
+    loop {
+        if let Message::Notification(n) = client.recv()
+            && n.method == "window/showMessage"
+        {
+            return (
+                n.params["type"].as_u64().unwrap(),
+                n.params["message"].as_str().unwrap().to_string(),
+            );
+        }
+    }
+}
+
 /// Fetch `url` until the page contains `text` (it renders in the background).
 fn wait_for_page(url: &str, text: &str) -> String {
     for _ in 0..100 {
@@ -349,6 +363,13 @@ fn preview_action_opens_a_live_page_of_the_buffers() {
     let url = shown.unwrap();
     assert!(url.starts_with("http://127.0.0.1:"));
     assert!(url.ends_with(&format!("#{anchor}")));
+    // The user is told where it opened.
+    let (typ, message) = shown_message(&client);
+    assert_eq!(typ, 3);
+    assert_eq!(
+        message,
+        format!("ankigen: opened the preview in your browser: {url}")
+    );
 
     // The page shows the deck tree: this buffer and the file beside it.
     let page = wait_for_page(&url, "second \\(x^2\\)");
@@ -359,4 +380,37 @@ fn preview_action_opens_a_live_page_of_the_buffers() {
     client.change(&uri, 2, "q: edited\na: A\n");
     wait_for_page(&url, "edited");
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn preview_falls_back_to_telling_the_address() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = Client::start();
+    let uri = client.open(&tmp.path().join("a.md"), "q: Q\na: A\n");
+    client.diagnostics(&uri);
+
+    let id = RequestId::from(99);
+    let run = Request::new(
+        id.clone(),
+        "workspace/executeCommand".into(),
+        json!({ "command": "ankigen.preview", "arguments": [uri] }),
+    );
+    client.conn.sender.send(Message::Request(run)).unwrap();
+    // The client fails to open a browser.
+    let url = loop {
+        if let Message::Request(r) = client.recv()
+            && r.method == "window/showDocument"
+        {
+            let failed = Response::new_ok(r.id, json!({ "success": false }));
+            client.conn.sender.send(Message::Response(failed)).unwrap();
+            break r.params["uri"].as_str().unwrap().to_string();
+        }
+    };
+    let (typ, message) = shown_message(&client);
+    assert_eq!(typ, 2);
+    assert_eq!(
+        message,
+        format!("ankigen: could not open a browser; the preview is at {url}")
+    );
+    assert!(fetch(&url).contains("<title>ankigen preview</title>"));
 }
