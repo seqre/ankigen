@@ -39,6 +39,15 @@ pub struct PreviewArgs {
     /// Name of the top deck, in place of the previewed directory's own name.
     #[arg(long, value_name = "NAME")]
     pub deck: Option<String>,
+
+    /// Serve a live preview on localhost instead of writing a page; it
+    /// reloads whenever a card or media file changes.
+    #[arg(long, conflicts_with = "output")]
+    pub serve: bool,
+
+    /// Port for --serve (default: any free port).
+    #[arg(long, requires = "serve", default_value_t = 0)]
+    pub port: u16,
 }
 
 #[derive(Args)]

@@ -220,7 +220,14 @@ ankigen preview <paths...> [options]
 
   -o, --output <FILE>   output page (default: preview.html)
       --deck <NAME>     top deck name, as for build
+      --serve           serve a live page on localhost instead of writing one
+      --port <PORT>     port for --serve (default: any free port)
 ```
+
+With `--serve`, open the printed `http://127.0.0.1:…` address: the page
+reloads whenever a card or media file under the given paths changes, and
+keeps its scroll position. The server listens on localhost only and serves
+nothing but the page and the media files the cards reference.
 
 The page shows every card the notes produce, front and back side by side and
 grouped by deck: both directions of a `r:` card, one card per cloze deletion,

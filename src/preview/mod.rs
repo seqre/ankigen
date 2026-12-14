@@ -7,7 +7,9 @@
 pub mod collect;
 pub mod html;
 pub mod mathjax;
+pub mod serve;
 pub mod template;
+pub mod watch;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +68,9 @@ pub struct PreviewOptions {
     pub output: PathBuf,
     /// Name of the top deck, as `build --deck`.
     pub deck_root: Option<String>,
+    /// Serve a live page on this port (0 for any free one) instead of
+    /// writing `output`.
+    pub serve: Option<u16>,
 }
 
 /// Read the card files under `paths` (as `build` finds them) as preview
@@ -81,18 +86,54 @@ pub fn read_sources(paths: &[PathBuf]) -> Result<Vec<Source>> {
         .collect()
 }
 
-/// Write a static preview page of the cards under `paths`.
+/// Preview the cards under `paths`: write a static page, or serve a live one.
 pub fn run(paths: &[PathBuf], opts: &PreviewOptions) -> Result<()> {
     let preview = collect(&read_sources(paths)?, opts.deck_root.as_deref());
-    let page = static_page(&preview);
-    atomic_write(&opts.output, &page)
-        .map_err(|e| AnkigenError::Io(format!("{}: {e}", opts.output.display())))?;
     let errors = preview.problems.iter().filter(|p| !p.warning).count();
     if errors > 0 {
         eprintln!("{errors} card(s) could not be rendered; they are listed on the page");
     }
-    eprintln!("wrote {}", opts.output.display());
-    Ok(())
+    match opts.serve {
+        Some(port) => serve_live(paths, opts, port, &preview),
+        None => {
+            atomic_write(&opts.output, &static_page(&preview))
+                .map_err(|e| AnkigenError::Io(format!("{}: {e}", opts.output.display())))?;
+            eprintln!("wrote {}", opts.output.display());
+            Ok(())
+        }
+    }
+}
+
+/// Serve `first` live, re-reading `paths` whenever a card or media file
+/// changes. Runs until interrupted.
+fn serve_live(paths: &[PathBuf], opts: &PreviewOptions, port: u16, first: &Preview) -> Result<()> {
+    let server = serve::PreviewServer::start(port)?;
+    server.publish(first);
+    eprintln!("previewing at {} (Ctrl-C to stop)", server.url());
+    watch::watch(paths, || {
+        let preview = match read_sources(paths) {
+            Ok(sources) => collect(&sources, opts.deck_root.as_deref()),
+            // E.g. a file deleted mid-read: show that, and retry on the next change.
+            Err(e) => Preview::failed(&e),
+        };
+        server.publish(&preview);
+    })
+}
+
+impl Preview {
+    /// A preview of nothing but the reason the cards could not be read.
+    fn failed(e: &AnkigenError) -> Preview {
+        Preview {
+            decks: Vec::new(),
+            problems: vec![Problem {
+                file: PathBuf::new(),
+                line: 0,
+                message: e.to_string(),
+                warning: false,
+            }],
+            media: HashMap::new(),
+        }
+    }
 }
 
 /// A self-contained page: media is linked from where it lies on disk, and an

@@ -39,14 +39,12 @@ pub fn page(preview: &Preview, opts: &PageOptions) -> String {
     if !preview.problems.is_empty() {
         body.push_str(r#"<ul class="problems tex2jax_ignore">"#);
         for p in &preview.problems {
-            let _ = write!(
-                body,
-                r#"<li class="{}"><code>{}:{}</code> {}</li>"#,
-                if p.warning { "warning" } else { "error" },
-                shown_path(&p.file),
-                p.line,
-                escape_html(&p.message)
-            );
+            let class = if p.warning { "warning" } else { "error" };
+            let _ = write!(body, r#"<li class="{class}">"#);
+            if !p.file.as_os_str().is_empty() {
+                let _ = write!(body, "<code>{}:{}</code> ", shown_path(&p.file), p.line);
+            }
+            let _ = write!(body, "{}</li>", escape_html(&p.message));
         }
         body.push_str("</ul>");
     }

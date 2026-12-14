@@ -48,6 +48,7 @@ pub fn run(cli: cli::Cli) -> Result<()> {
             let opts = preview::PreviewOptions {
                 output: args.output,
                 deck_root: args.deck,
+                serve: args.serve.then_some(args.port),
             };
             preview::run(&args.paths, &opts)
         }

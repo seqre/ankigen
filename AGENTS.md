@@ -49,7 +49,8 @@ Where the non-obvious things live (the rest is findable from `src/lib.rs`):
 - `src/deck.rs` — directory-derived deck paths and `deck-id.txt`.
 - `src/lsp/` — `ankigen lsp`.
 - `src/preview/` — `ankigen preview`: a read-only render pass (`collect.rs`),
-  Anki-style template filling (`template.rs`), the page (`html.rs`) and
+  Anki-style template filling (`template.rs`), the page (`html.rs`), the live
+  server (`serve.rs`, fed by `watch.rs` or the language server) and
   MathJax (`mathjax.rs`; `build.rs` fetches it for the `embed-mathjax`
   feature).
 - `tests/integration_build.rs` builds an apkg and asserts on its sqlite;
