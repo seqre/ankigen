@@ -24,6 +24,9 @@ pub enum Command {
     Preview(PreviewArgs),
     /// Run the language server (LSP over stdio) for editors.
     Lsp,
+    /// Print the card file format reference (Markdown), e.g. for an AI
+    /// agent to read before writing or editing cards.
+    Format,
 }
 
 #[derive(Args)]

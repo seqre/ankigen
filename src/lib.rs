@@ -14,6 +14,7 @@ pub mod check;
 pub mod cli;
 pub mod deck;
 pub mod error;
+pub mod format;
 pub mod id;
 pub mod lsp;
 pub mod media;
@@ -53,5 +54,9 @@ pub fn run(cli: cli::Cli) -> Result<()> {
             preview::run(&args.paths, &opts)
         }
         cli::Command::Lsp => lsp::run(),
+        cli::Command::Format => {
+            print!("{}", format::REFERENCE);
+            Ok(())
+        }
     }
 }

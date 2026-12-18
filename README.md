@@ -211,6 +211,14 @@ ankigen lsp
 
 runs the language server described under *Editor support*.
 
+```
+ankigen format
+```
+
+prints the authoring-format reference as Markdown; point an AI agent at it
+before it writes cards (the repo also ships it as an agent skill in
+`.agents/skills/flashcard-format/`).
+
 ## Preview
 
 See your cards as Anki will show them, without importing anything:
